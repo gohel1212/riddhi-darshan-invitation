@@ -80,23 +80,50 @@
       badge.className = 'status-pill status-ok';
     }
 
-    // 1. Try bundled static PDFs (PARMAR.pdf, Riddhi_Weds_Darshan.pdf)
+    // 1. Check IndexedDB cache first for instant repeat load (and cross-page sharing)
+    const cached = await E.loadCustomPdfFromDb();
+
+    // 2. Try bundled static PDFs (PARMAR.pdf, Riddhi_Weds_Darshan.pdf)
     for (const item of E.STATIC_PDF_CANDIDATES) {
       for (const u of item.urls) {
         try {
-          const res = await fetch(u);
-          if (res.ok) {
-            await loadPdfBytes(new Uint8Array(await res.arrayBuffer()), item.name);
+          const headRes = await fetch(u, { method: 'HEAD' });
+          if (!headRes.ok) continue;
+          const totalSize = parseInt(headRes.headers.get('content-length') || '0', 10);
+          if (
+            cached &&
+            cached.sourceTag === `static:${item.name}` &&
+            (!totalSize || cached.size === totalSize)
+          ) {
+            await loadPdfBytes(cached.bytes, item.name);
             return;
           }
+
+          $('cardNameDisplay').textContent = `Downloading ${item.name}...`;
+          $('cardPagesDisplay').textContent = totalSize
+            ? `0% (0.0 / ${(totalSize / (1024 * 1024)).toFixed(1)} MB)`
+            : 'Downloading card PDF...';
+
+          const bytes = await E.fetchPdfWithProgress(u, (loaded, total) => {
+            const mbL = (loaded / (1024 * 1024)).toFixed(1);
+            if (total > 0) {
+              const pct = Math.min(100, Math.round((loaded / total) * 100));
+              const mbT = (total / (1024 * 1024)).toFixed(1);
+              $('cardPagesDisplay').textContent = `${pct}% (${mbL} / ${mbT} MB) • Cached after first load`;
+            } else {
+              $('cardPagesDisplay').textContent = `${mbL} MB downloaded...`;
+            }
+          });
+          await E.saveCustomPdfToDb(item.name, bytes, `static:${item.name}`);
+          await loadPdfBytes(bytes, item.name);
+          return;
         } catch {
           // try next
         }
       }
     }
 
-    // 2. Fallback to IndexedDB saved custom PDF
-    const cached = await E.loadCustomPdfFromDb();
+    // 3. Fallback to any user-uploaded custom PDF in IndexedDB
     if (cached) {
       await loadPdfBytes(cached.bytes, cached.name);
       return;

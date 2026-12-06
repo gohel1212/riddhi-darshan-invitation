@@ -285,12 +285,15 @@
     });
   }
 
-  async function saveCustomPdfToDb(name, uint8Bytes) {
+  async function saveCustomPdfToDb(name, uint8Bytes, sourceTag = 'custom') {
     try {
       const db = await openPdfDb();
       await new Promise((resolve, reject) => {
         const tx = db.transaction(IDB_STORE, 'readwrite');
-        tx.objectStore(IDB_STORE).put({ name, bytes: uint8Bytes.slice() }, IDB_KEY_ACTIVE);
+        tx.objectStore(IDB_STORE).put(
+          { name, bytes: uint8Bytes.slice(), size: uint8Bytes.byteLength, sourceTag },
+          IDB_KEY_ACTIVE
+        );
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
@@ -308,7 +311,12 @@
         req.onsuccess = () => {
           const val = req.result;
           if (val && val.bytes) {
-            resolve({ name: val.name || 'Custom_Invitation.pdf', bytes: new Uint8Array(val.bytes) });
+            resolve({
+              name: val.name || 'Custom_Invitation.pdf',
+              bytes: new Uint8Array(val.bytes),
+              size: val.size || val.bytes.byteLength,
+              sourceTag: val.sourceTag || 'custom'
+            });
           } else {
             resolve(null);
           }
@@ -318,6 +326,37 @@
     } catch {
       return null;
     }
+  }
+
+  async function fetchPdfWithProgress(url, onProgress) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = parseInt(res.headers.get('content-length') || '0', 10);
+
+    if (!res.body || !res.body.getReader) {
+      const buf = await res.arrayBuffer();
+      return new Uint8Array(buf);
+    }
+
+    const reader = res.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.byteLength;
+      if (onProgress) onProgress(loaded, total);
+    }
+
+    const out = new Uint8Array(loaded);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   }
 
   window.InviteEngine = {
@@ -335,6 +374,7 @@
     drawLayoutLines,
     renderSlotToPngBytes,
     saveCustomPdfToDb,
-    loadCustomPdfFromDb
+    loadCustomPdfFromDb,
+    fetchPdfWithProgress
   };
 })();

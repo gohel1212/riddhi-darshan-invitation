@@ -184,12 +184,30 @@
   }
 
   async function loadStaticPdf(pdfEntry) {
+    const badge = $('serverBadge');
     try {
-      const res = await fetch(pdfEntry.url);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const buf = await res.arrayBuffer();
-      await loadPdfBytes(new Uint8Array(buf), pdfEntry.name);
+      const cached = await E.loadCustomPdfFromDb();
+      if (
+        cached &&
+        cached.sourceTag === `static:${pdfEntry.name}` &&
+        (!pdfEntry.size || cached.size === pdfEntry.size)
+      ) {
+        await loadPdfBytes(cached.bytes, pdfEntry.name);
+        return;
+      }
+
+      const bytes = await E.fetchPdfWithProgress(pdfEntry.url, (loaded, total) => {
+        const mbL = (loaded / (1024 * 1024)).toFixed(1);
+        if (total > 0) {
+          const pct = Math.min(100, Math.round((loaded / total) * 100));
+          badge.textContent = `Loading Card ${pct}% (${mbL} MB)`;
+        }
+      });
+      badge.textContent = 'Live Web Mode (Browser / ZIP)';
+      await E.saveCustomPdfToDb(pdfEntry.name, bytes, `static:${pdfEntry.name}`);
+      await loadPdfBytes(bytes, pdfEntry.name);
     } catch (err) {
+      badge.textContent = 'Live Web Mode (Browser / ZIP)';
       E.showToast(`Could not load ${pdfEntry.name}: ${err.message}`, 'error');
     }
   }
